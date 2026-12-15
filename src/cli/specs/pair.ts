@@ -7,13 +7,14 @@ export const PAIR_COMMAND_SPECS: CommandSpec[] = [
     summary:
       'Pair a phone or another Orca with the Orca already running here, without restarting it',
     usage:
-      'orca pair [--mobile [--relay]] [--address <host>] [--grant-desktop-control] [--rotate] [--json]',
+      'orca pair [--mobile [--relay]] [--address <host>] [--grant-desktop-control] [--expires-in <minutes>] [--rotate] [--json]',
     allowedFlags: [
       ...GLOBAL_FLAGS,
       'mobile',
       'relay',
       'address',
       'grant-desktop-control',
+      'expires-in',
       'rotate'
     ],
     notes: [
@@ -23,6 +24,7 @@ export const PAIR_COMMAND_SPECS: CommandSpec[] = [
       'The first network pairing makes a loopback-only Orca listen on every interface, as pairing from the desktop app does. An Orca started on a fixed address (`orca serve --bind`, or an SSH-managed server) keeps it; on loopback, phones pair only through --relay or an --address that forwards to it.',
       'Mobile pairing is LAN-only (same network or tailnet) unless --relay is given; Relay needs this host’s Orca signed in (`orca auth login`).',
       'An unused offer is reused until --rotate replaces it. After Orca restarts it can’t be printed again, so a new one is made and the earlier link keeps working until --rotate. Clients that already paired keep their access.',
+      '--expires-in makes a separate access link for one recipient instead of reusing an unused one, and the link lapses unused after that many minutes (at most 1440). Earlier links keep working.',
       'Use `orca pair devices` to find the device ID and `orca pair revoke <id>` to remove access.',
       "--grant-desktop-control lets Orca drive this machine's desktop (orca computer) for the paired Orca. Off, Orca won't do it for the client; anything with a terminal here can. It applies only to an access link, not to a phone.",
       'Paired clients and phones can’t create offers through Orca, but anything with a terminal here can. Revoking a paired client also revokes links made from terminals it opened.'
@@ -31,6 +33,7 @@ export const PAIR_COMMAND_SPECS: CommandSpec[] = [
       'orca pair --mobile',
       'orca pair --mobile --address 100.64.1.20',
       'orca pair --address 100.64.1.20',
+      'orca pair --address wss://orca.example.com/ --expires-in 5 --json',
       'orca pair --mobile --rotate --json'
     ]
   },

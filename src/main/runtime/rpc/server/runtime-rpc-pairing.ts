@@ -254,6 +254,8 @@ export class RuntimeRpcPairing extends RuntimeRpcNetworkExposure {
     grants?: readonly RuntimeDeviceGrant[]
     // Desktop UI only; absent keeps headless offers valid until scanned.
     offerTtlMs?: number
+    // Mint an offer no other request shares; needs offerTtlMs so unused ones do not pile up.
+    separate?: boolean
     // The paired client whose terminal asked; revoking it revokes the offer and whoever paired with it.
     createdByDeviceId?: string
     // Pre-allocated id for automatic Relay offers whose invite mints before persisting to orca-devices.json.
@@ -284,6 +286,7 @@ export class RuntimeRpcPairing extends RuntimeRpcNetworkExposure {
         args.grants ?? [],
         {
           offerTtlMs: args.offerTtlMs,
+          separate: args.separate,
           createdByDeviceId: args.createdByDeviceId,
           ...(args.deviceId ? { deviceId: args.deviceId } : {})
         }

@@ -1,11 +1,12 @@
 import type { CommandHandler } from '../dispatch/dispatch'
-import { getOptionalStringFlag } from '../arguments/flags'
+import { getOptionalPositiveIntegerFlag, getOptionalStringFlag } from '../arguments/flags'
 import { printResult } from '../output/command-result-output'
 import { RuntimeClientError } from '../runtime/connection/types'
 import type { RuntimeClient } from '../runtime/client'
 import type { RuntimeStatus } from '../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import { PAIRING_OFFER_CREATOR_RUNTIME_CAPABILITY } from '../../shared/remote-runtime/pairing/pairing-offer-creator-capability'
 import {
+  MAX_PAIRING_LINK_EXPIRY_MINUTES,
   PAIRING_CREATE_OFFER_METHOD,
   type PairingCreateOfferParams,
   type PairingCreateOfferResult
@@ -55,6 +56,9 @@ export function formatPairingOffer(offer: PairingCreateOfferResult): string {
   if (offer.endpoint) {
     lines.push('', `The client will connect to ${offer.endpoint}.`)
   }
+  if (offer.expiresAt) {
+    lines.push(`Unused, the link stops working at ${new Date(offer.expiresAt).toJSON()}.`)
+  }
   lines.push('Treat the link like a password: it grants access to this Orca.')
   return lines.join('\n')
 }
@@ -96,12 +100,26 @@ export const PAIR_HANDLERS: Record<string, CommandHandler> = {
         '--grant-desktop-control applies only to an access link, not --mobile'
       )
     }
+    const expiresInMinutes = getOptionalPositiveIntegerFlag(flags, 'expires-in')
+    if (expiresInMinutes !== undefined && mobile) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        '--expires-in applies only to an access link, not --mobile'
+      )
+    }
+    if (expiresInMinutes !== undefined && expiresInMinutes > MAX_PAIRING_LINK_EXPIRY_MINUTES) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        `--expires-in takes at most ${MAX_PAIRING_LINK_EXPIRY_MINUTES} minutes`
+      )
+    }
     const params: PairingCreateOfferParams = {
       scope: mobile ? 'mobile' : 'runtime',
       address: getOptionalStringFlag(flags, 'address'),
       relay: flags.get('relay') === true,
       grantDesktopControl: flags.get('grant-desktop-control') === true,
       rotate: flags.get('rotate') === true,
+      ...(expiresInMinutes === undefined ? {} : { expiresInMinutes }),
       ...(await callerTerminal(client))
     }
     const response = await client.call<PairingCreateOfferResult>(

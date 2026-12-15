@@ -20,11 +20,7 @@ import {
 } from './delegated-mobile-devices'
 import type { RuntimeDeviceGrant } from '../../callers/rpc-method-permission'
 import { validGrants } from './device-registry-row-validation'
-import {
-  reusablePairingOffer,
-  withoutExpiredUnboundOffers,
-  withoutStaleUnreusableUnboundOffers
-} from './pairing-offer-expiry'
+import { reusablePairingOffer, withoutStaleUnreusableUnboundOffers } from './pairing-offer-expiry'
 import { sameOrcaAccount } from './paired-device-typist'
 import {
   mobilePairingConnectionModeOf,
@@ -76,12 +72,9 @@ export class DeviceRegistry extends DeviceRegistrySightings {
     grants: readonly RuntimeDeviceGrant[] = [],
     options: PendingOfferOptions = {}
   ): TokenDeviceEntry {
-    // Never show a QR for an offer an admin removed on disk.
-    this.adoptExternalEdits({ fresh: true })
-    // Relay-bound rows leave through the caller's discard, which queues the cloud revoke first.
-    const live = withoutExpiredUnboundOffers(this.devices, this.seenDeviceIds)
-    if (live !== this.devices) {
-      this.saveOrLog({}, 'prune expired pairing offers', this.devices, live)
+    this.pruneExpiredOffers()
+    if (options.separate) {
+      return this.keepSeparate(this.addDevice(name, scope, pairingReach, grants, options))
     }
     // Reuse only identical grants so re-advertisement cannot expand permissions.
     const existing = this.getPendingDevice(
@@ -186,7 +179,7 @@ export class DeviceRegistry extends DeviceRegistrySightings {
   ): TokenDeviceEntry | null {
     this.adoptExternalEdits({ fresh: true })
     return reusablePairingOffer(
-      this.pendingOffersWithSessionTokens(this.listPendingDevices(scope)),
+      this.pendingOffersWithSessionTokens(this.listSharedPendingDevices(scope)),
       validGrants(grants, scope) ?? [],
       offerTtlMs,
       createdByDeviceId

@@ -2,7 +2,11 @@ import { withDeviceSighting, type DeviceSightingFraming } from './device-sightin
 import { DeviceRegistryStore } from './device-registry-store'
 import type { DeviceEntry } from './device-entry'
 import type { DeviceScope } from '../../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
-import { expiredPairingOffers, pendingPairingOffers } from './pairing-offer-expiry'
+import {
+  expiredPairingOffers,
+  pendingPairingOffers,
+  withoutExpiredUnboundOffers
+} from './pairing-offer-expiry'
 import type { NetworkSourceClass } from '../../transports/websocket/source-admission/network-source-class'
 import { sanitizeDeviceLabel } from '../../../../../shared/remote-runtime/pairing/device-key-proof'
 import { mobileDeviceLabelSpecificity } from '../../../../../shared/remote-runtime/pairing/mobile-device-label'
@@ -16,6 +20,8 @@ const FIRST_SIGHTING_RETRY_MS = 60_000
 export class DeviceRegistrySightings extends DeviceRegistryStore {
   /** First sightings this session, kept even when their persist failed. */
   protected readonly seenDeviceIds = new Set<string>()
+  // In memory is enough: after a restart no pending token can be shown again anyway.
+  private readonly separateOfferIds = new Set<string>()
   private readonly pendingFirstPairingNotifications = new Set<string>()
 
   /** A paired client's offers only when `createdByDeviceId` is given; the owner's call sees every one. */
@@ -24,6 +30,31 @@ export class DeviceRegistrySightings extends DeviceRegistryStore {
     return createdByDeviceId === undefined
       ? offers
       : offers.filter((offer) => offer.createdByDeviceId === createdByDeviceId)
+  }
+
+  /** Offers any request may be shown again; a separate one belongs to the request that minted it. */
+  protected listSharedPendingDevices(scope: DeviceScope): DeviceEntry[] {
+    return this.listPendingDevices(scope).filter((d) => !this.separateOfferIds.has(d.deviceId))
+  }
+
+  protected keepSeparate<T extends DeviceEntry>(offer: T): T {
+    this.separateOfferIds.add(offer.deviceId)
+    return offer
+  }
+
+  protected pruneExpiredOffers(): void {
+    // Never show a QR for an offer an admin removed on disk.
+    this.adoptExternalEdits({ fresh: true })
+    // Relay-bound rows leave through the caller's discard, which queues the cloud revoke first.
+    const live = withoutExpiredUnboundOffers(this.devices, this.seenDeviceIds)
+    if (live !== this.devices) {
+      this.saveOrLog({}, 'prune expired pairing offers', this.devices, live)
+    }
+    for (const deviceId of this.separateOfferIds) {
+      if (!this.getDevice(deviceId)) {
+        this.separateOfferIds.delete(deviceId)
+      }
+    }
   }
 
   listExpiredPairingOffers(scope: DeviceScope): DeviceEntry[] {
