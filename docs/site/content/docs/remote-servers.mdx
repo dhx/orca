@@ -235,10 +235,10 @@ orca-ide serve --bind 127.0.0.1 --refuse-public --no-pairing \
 Each pairing works for one browser: once that browser has moved to its own device key, the link stops working. So after its own sign-in, for a browser that has not paired yet, the gateway creates a pairing for it as the server's user and redirects to its web link:
 
 ```bash
-orca-ide pair --address wss://alice.orca.example.com/ --json   # webClientUrl
+orca-ide pair --address wss://alice.orca.example.com/ --expires-in 5 --json   # webClientUrl
 ```
 
-The pairing sits in the URL fragment, which browsers do not send to servers. Remove browsers with `orca-ide pair devices` and `orca-ide pair revoke <id>`. The gateway forwards everything else, WebSocket upgrades included, to the server.
+`--expires-in` gives each browser a link of its own and lets it lapse if nobody opens it. Without it, `orca-ide pair` prints the same unused link again, so two browsers signing in close together would share one. The pairing sits in the URL fragment, which browsers do not send to servers. Remove browsers with `orca-ide pair devices` and `orca-ide pair revoke <id>`. The gateway forwards everything else, WebSocket upgrades included, to the server.
 
 ### `orca serve` as a service
 
