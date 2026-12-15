@@ -10,7 +10,7 @@ import type {
 import type { PageInputSession } from './external-chromium-page-input'
 
 const CDP_COMMAND_TIMEOUT_MS = 10_000
-const AgentBrowserCdpUrl = lazyZodSchema(() => z.object({ cdpUrl: z.string() }))
+export const AgentBrowserCdpUrl = lazyZodSchema(() => z.object({ cdpUrl: z.string() }))
 const CdpReply = lazyZodSchema(() =>
   z.object({
     id: z.number(),
@@ -18,7 +18,10 @@ const CdpReply = lazyZodSchema(() =>
     error: z.object({ message: z.string().optional() }).optional()
   })
 )
-const AttachedSession = lazyZodSchema(() => z.object({ sessionId: z.string() }))
+const CdpEvent = lazyZodSchema(() =>
+  z.object({ method: z.string(), params: z.unknown(), sessionId: z.string().optional() })
+)
+export const AttachedSession = lazyZodSchema(() => z.object({ sessionId: z.string() }))
 
 export type ExternalChromiumPageCdpOptions = {
   timeoutMs?: number
@@ -55,7 +58,7 @@ export async function withExternalChromiumPageCdp<T>(
   if (!tab?.targetId) {
     throw new BrowserError('browser_tab_not_found', `Browser tab ${agentPageId} is not open.`)
   }
-  const socket = await openSocket(cdpUrl, deadline)
+  const socket = await openCdpSocket(cdpUrl, deadline)
   const { call, didFail } = cdpCaller(socket, deadline)
   let failed = false
   try {
@@ -116,7 +119,7 @@ async function runWithinDeadline<T>(
   }
 }
 
-function openSocket(url: string, deadline: number | undefined): Promise<WebSocket> {
+export function openCdpSocket(url: string, deadline: number | undefined): Promise<WebSocket> {
   const timeoutMs = remainingBudgetMs(deadline, 'Browser DevTools connection')
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url, { handshakeTimeout: timeoutMs })
@@ -161,9 +164,10 @@ function openSocket(url: string, deadline: number | undefined): Promise<WebSocke
   })
 }
 
-function cdpCaller(
+export function cdpCaller(
   socket: WebSocket,
-  deadline: number | undefined
+  deadline: number | undefined,
+  onEvent?: (event: z.infer<typeof CdpEvent>) => void
 ): {
   call: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<unknown>
   didFail: () => boolean
@@ -181,13 +185,22 @@ function cdpCaller(
     pending.clear()
   }
   socket.on('message', (data) => {
-    let reply: z.infer<typeof CdpReply>
+    let message: unknown
     try {
-      reply = CdpReply.parse(JSON.parse(data.toString()))
+      message = JSON.parse(data.toString())
     } catch {
-      // Events carry no id.
       return
     }
+    const parsedReply = CdpReply.safeParse(message)
+    if (!parsedReply.success) {
+      // Events carry no id.
+      const event = onEvent && CdpEvent.safeParse(message)
+      if (event?.success) {
+        onEvent?.(event.data)
+      }
+      return
+    }
+    const reply = parsedReply.data
     const waiter = pending.get(reply.id)
     pending.delete(reply.id)
     if (reply.error) {

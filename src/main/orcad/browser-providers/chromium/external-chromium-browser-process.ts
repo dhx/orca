@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { lazyZodSchema } from '../../../../shared/schema/lazy-zod-schema'
+import type { RuntimeMobileSessionBrowserTab } from '../../../../shared/remote-runtime/session-graph/runtime-mobile-session-tab-contracts'
 import type { RuntimeBrowserCommandHost } from '../../../runtime/browser/commands/browser-command-contracts'
 import type { RuntimeBrowserCommands } from '../../../runtime/browser/commands/browser-commands'
 import { BrowserError } from '../../../browser/browser-error'
@@ -18,6 +19,7 @@ import {
 import type { ExternalChromiumPageRecord as PageRecord } from './external-chromium-tab-projection'
 import { ExternalChromiumTabRegistry } from './external-chromium-tab-registry'
 import { withExternalChromiumPageCdp } from './external-chromium-page-cdp'
+import { ExternalChromiumPageViewing } from './external-chromium-page-viewing'
 import { runExternalChromiumPageInput, type PageInputSession } from './external-chromium-page-input'
 import {
   runExternalChromiumCommandTrackingFrame,
@@ -37,6 +39,7 @@ export class ExternalChromiumBrowserProcess {
   private readonly tabs: ExternalChromiumTabRegistry
   private readonly childFrameScopedPages = new Set<string>()
   private readonly heldButtons = { mask: 0 }
+  private readonly viewing: ExternalChromiumPageViewing
   private queue: Promise<void> = Promise.resolve()
   private available = false
 
@@ -44,12 +47,17 @@ export class ExternalChromiumBrowserProcess {
     this.session = new ExternalChromiumBrowserSession(agentBrowserPath, launch, statePath)
     this.tabs = new ExternalChromiumTabRegistry(
       this.session,
-      (agentPageId) => {
-        this.childFrameScopedPages.delete(agentPageId)
+      (page) => {
+        this.childFrameScopedPages.delete(page.agentPageId)
+        this.viewing.retirePage(page)
       },
       () => {
         this.childFrameScopedPages.clear()
-      }
+      },
+      (worktreeId) => this.viewing.publishRows(worktreeId)
+    )
+    this.viewing = new ExternalChromiumPageViewing(this.session, this.tabs, (operation) =>
+      this.enqueue(operation)
     )
   }
 
@@ -61,6 +69,7 @@ export class ExternalChromiumBrowserProcess {
   }
 
   createCommands(host: RuntimeBrowserCommandHost): RuntimeBrowserCommands {
+    this.viewing.addHost(host)
     return new Proxy({} as RuntimeBrowserCommands, {
       // Startup checks membership before resolving commands dynamically.
       has: (_target, property) => typeof property === 'string' && property !== 'then',
@@ -68,12 +77,19 @@ export class ExternalChromiumBrowserProcess {
         if (property === 'then' || typeof property !== 'string') {
           return undefined
         }
-        return (...args: unknown[]) => this.enqueue(() => this.invoke(host, property, args))
+        // A stream's start must not hold up the page's commands.
+        return property === 'browserScreencast'
+          ? (...args: unknown[]) => this.viewing.startScreencast(host, args)
+          : (...args: unknown[]) => this.enqueue(() => this.invoke(host, property, args))
       }
     })
   }
   isAvailable(): boolean {
     return this.available
+  }
+
+  sessionTabs(worktreeId: string): RuntimeMobileSessionBrowserTab[] {
+    return this.available ? this.tabs.sessionTabs(worktreeId) : []
   }
 
   async stop(): Promise<void> {
@@ -102,7 +118,7 @@ export class ExternalChromiumBrowserProcess {
   ): Promise<unknown> {
     const params = (args[0] ?? {}) as Record<string, unknown>
     if (method === 'browserTabCreate') {
-      return this.tabs.createTab(host, params)
+      return this.tabs.createTab(host, params, args[1])
     }
     if (method === 'browserTabList') {
       return this.tabs.listTabs(host, params)
@@ -142,12 +158,6 @@ export class ExternalChromiumBrowserProcess {
         profileId: 'default',
         profileLabel: 'Default'
       }
-    }
-    if (method === 'browserScreencast') {
-      throw new BrowserError(
-        'browser_screencast_unavailable',
-        'This browser provider does not offer screencast.'
-      )
     }
     if (method === 'browserProceedCertificate') {
       throw new BrowserError(
