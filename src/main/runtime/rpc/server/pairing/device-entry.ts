@@ -81,6 +81,8 @@ export type DeviceEntry = {
 }
 
 export type PendingOfferOptions = {
+  /** Never hand this offer to another request; pass offerTtlMs so unused ones do not pile up. */
+  separate?: boolean
   // Desktop UI only; absent keeps headless offers valid until scanned.
   offerTtlMs?: number
   createdByDeviceId?: string

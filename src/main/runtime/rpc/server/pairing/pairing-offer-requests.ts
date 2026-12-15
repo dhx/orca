@@ -128,6 +128,7 @@ export async function requestRuntimePairingOffer(
     reach?: RuntimePairingReach
     grants?: readonly RuntimeDeviceGrant[]
     offerTtlMs?: number
+    separate?: boolean
     createdByDeviceId?: string
   },
   lookup: DefaultRouteInterfaceLookup = getWindowsDefaultRouteInterfaceNames
@@ -159,6 +160,7 @@ export async function requestRuntimePairingOffer(
     reach: thisComputerOnly ? 'this-computer' : 'network',
     grants: args.grants,
     offerTtlMs: args.offerTtlMs,
+    separate: args.separate,
     createdByDeviceId: args.createdByDeviceId
   })
 }
@@ -227,6 +229,9 @@ export async function createOwnerPairingOffer(
       address: params.address,
       rotate: params.rotate,
       grants: params.grantDesktopControl ? ['desktop-control'] : [],
+      ...(params.expiresInMinutes === undefined
+        ? {}
+        : { offerTtlMs: params.expiresInMinutes * 60_000, separate: true }),
       createdByDeviceId
     },
     lookup
@@ -241,6 +246,7 @@ export async function createOwnerPairingOffer(
     endpoint: offer.endpoint,
     deviceId: offer.deviceId,
     webClientUrl: offer.webClientUrl,
+    expiresAt: offer.offerExpiresAt,
     connectionMode: null,
     qr: null
   }

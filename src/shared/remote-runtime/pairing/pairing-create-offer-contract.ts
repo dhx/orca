@@ -5,6 +5,8 @@ import type { MobileRelayMintFailure } from '../relay/mobile-relay-mint-failure'
 
 export const PAIRING_CREATE_OFFER_METHOD = 'pairing.createOffer'
 
+export const MAX_PAIRING_LINK_EXPIRY_MINUTES = 24 * 60
+
 export const PairingCreateOfferParamsSchema = lazyZodSchema(() =>
   z
     .object({
@@ -13,6 +15,8 @@ export const PairingCreateOfferParamsSchema = lazyZodSchema(() =>
       relay: z.boolean().optional(),
       grantDesktopControl: z.boolean().optional(),
       rotate: z.boolean().optional(),
+      /** Mint a link of its own, never shared with another request, that lapses unused after this long. */
+      expiresInMinutes: z.number().int().min(1).max(MAX_PAIRING_LINK_EXPIRY_MINUTES).optional(),
       /** The terminal `orca pair` ran in; one a paired client opened tags the offer with that client. */
       callerTerminalHandle: z.string().min(1).max(256).optional()
     })
@@ -22,6 +26,9 @@ export const PairingCreateOfferParamsSchema = lazyZodSchema(() =>
     })
     .refine((params) => params.scope === 'runtime' || params.grantDesktopControl !== true, {
       message: 'desktop control can be granted only to a runtime client'
+    })
+    .refine((params) => params.scope === 'runtime' || params.expiresInMinutes === undefined, {
+      message: 'an expiry applies only to a runtime access link'
     })
 )
 
@@ -36,6 +43,8 @@ export type PairingCreateOfferResult =
       endpoint: string | null
       deviceId: string
       webClientUrl: string | null
+      /** When the unused link lapses; null or absent (older servers) means never. */
+      expiresAt?: number | null
       connectionMode: MobilePairingConnectionMode | null
       /** Terminal QR text for mobile offers; runtime clients paste the URL. */
       qr: string | null
