@@ -217,7 +217,28 @@ sudo tar -xzf "orca-server-linux-$arch.tar.gz" -C /opt/orca-server --strip-compo
 
 To pin a release, replace `latest/download` with `download/v<version>`, and keep that release's checksum in your script rather than downloading it next to the archive. The server needs glibc 2.28 or newer (Ubuntu 20.04, Debian 10, RHEL 8 and later).
 
-`orca-ide serve` takes the same flags as above, including `--supervise` under a service manager and `--recipe-json`. Paired desktops (and phones connected through a paired desktop) can update a Linux x64 server installed from the Node server tarball and run with `--supervise` (for example via `orca-ide serve service install`) when its data directory is writable; servers without `--supervise`, system packages (`.deb`/`.rpm`), Bun packages and arm64 tarballs still update by hand. Servers on an older build need one manual upgrade first: stop the server, replace `/opt/orca-server` with a newer release, and start it again, after which paired clients can update it. After a remote update, the server runs from a copy under its data directory rather than `/opt/orca-server`; replacing `/opt/orca-server` later with a newer tarball boots that newer release and keeps remote updates working, while an older or equal tarball is ignored (logged at startup). If a new version fails its startup check, the server goes back to the previous version on its own; if an updated server later crashes repeatedly (6 failures in 15 minutes), the supervisor stops restarting it and it stays stopped until someone logs in to that machine and starts it (for example with `orca-ide serve service install`, or `orca-ide serve --supervise --force` outside a service). For `orca-ide serve service install`, pass `--command /opt/orca-server/bin/orca-ide` or put `/opt/orca-server/bin` on `PATH`. A server-only install has no browser panes, dictation or paired web client, because those come with the desktop app.
+`orca-ide serve` takes the same flags as above, including `--supervise` under a service manager and `--recipe-json`. Paired desktops (and phones connected through a paired desktop) can update a Linux x64 server installed from the Node server tarball and run with `--supervise` (for example via `orca-ide serve service install`) when its data directory is writable; servers without `--supervise`, system packages (`.deb`/`.rpm`), Bun packages and arm64 tarballs still update by hand. Servers on an older build need one manual upgrade first: stop the server, replace `/opt/orca-server` with a newer release, and start it again, after which paired clients can update it. After a remote update, the server runs from a copy under its data directory rather than `/opt/orca-server`; replacing `/opt/orca-server` later with a newer tarball boots that newer release and keeps remote updates working, while an older or equal tarball is ignored (logged at startup). If a new version fails its startup check, the server goes back to the previous version on its own; if an updated server later crashes repeatedly (6 failures in 15 minutes), the supervisor stops restarting it and it stays stopped until someone logs in to that machine and starts it (for example with `orca-ide serve service install`, or `orca-ide serve --supervise --force` outside a service). For `orca-ide serve service install`, pass `--command /opt/orca-server/bin/orca-ide` or put `/opt/orca-server/bin` on `PATH`. A server-only install has no browser panes, dictation or paired web client, because those come with the desktop app. To serve the web client from a server-only install, build it with `pnpm build:web` and pack the tarball with `pack-orcad-server-artifact.mjs --web-client out/web`; `orca-ide serve` then answers the pairing's web link from that install.
+
+### Behind a gateway with its own sign-in
+
+A gateway that signs users in can carry the web client of a server installed with the web client (see above). Give each server its own hostname, such as `alice.orca.example.com`: browsers keep the paired credential per origin, so servers sharing one hostname under different paths would share it.
+
+```bash
+orca-ide serve --bind 127.0.0.1 --refuse-public --no-pairing \
+  --pairing-address wss://alice.orca.example.com/
+```
+
+- `--bind 127.0.0.1` keeps the server reachable only through the gateway on the same host.
+- `--no-pairing` keeps the startup pairing, and with it a credential, out of the logs.
+- `--pairing-address` makes pairings and their web links point at the gateway.
+
+Each pairing works for one browser: once that browser has moved to its own device key, the link stops working. So after its own sign-in, for a browser that has not paired yet, the gateway creates a pairing for it as the server's user and redirects to its web link:
+
+```bash
+orca-ide pair --address wss://alice.orca.example.com/ --json   # webClientUrl
+```
+
+The pairing sits in the URL fragment, which browsers do not send to servers. Remove browsers with `orca-ide pair devices` and `orca-ide pair revoke <id>`. The gateway forwards everything else, WebSocket upgrades included, to the server.
 
 ### `orca serve` as a service
 

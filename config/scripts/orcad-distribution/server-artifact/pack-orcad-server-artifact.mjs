@@ -2,17 +2,20 @@
 // Packs one target's qualified template slot, its pinned Node and a launcher into the server-only
 // tarball `orca serve` runs from on hosts without the desktop app.
 //   node pack-orcad-server-artifact.mjs --template out/orcad-template --target linux-x64-glibc [--out-dir out/orca-server]
+//     [--web-client out/web]  also ship the browser client built by `pnpm build:web`
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync
 } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { c as createTar } from 'tar'
 import {
   ORCAD_NODE_RUNTIME_DIR_PREFIX,
@@ -43,6 +46,7 @@ import {
   fetchPinnedFile,
   pinnedNodeCacheDir
 } from '../prebuilds/pinned-node-downloads.mjs'
+import { WEB_CLIENT_FILES_FILENAME } from '../../../../src/shared/web-client/bundled-web-client-manifest.ts'
 import { extract } from '../../node-runtime/archive-identity/update-node-runtime-pin.mjs'
 import { computeOrcadFullVersion } from '../server-bundle/orcad-artifact-version.mjs'
 import { assertNotDarkBuild } from '../../../dark-build-switches.cjs'
@@ -241,6 +245,34 @@ async function copyNodeLicense(target, destination) {
   copyFileSync(join(extractDir, topLevel, 'LICENSE'), destination)
 }
 
+const WEB_CLIENT_INDEX_FILENAME = 'web-index.html'
+const WEB_CLIENT_SERVED_FILE = /^(?:web-index\.html|(?:assets|cmaps|standard_fonts|wasm)\/.+)$/
+
+/** Copies a `pnpm build:web` output to `out/web`, where `orca-ide serve` finds the browser client. */
+export function stageWebClient(sourceDir, appRoot) {
+  if (!existsSync(join(sourceDir, WEB_CLIENT_INDEX_FILENAME))) {
+    throw new Error(`${sourceDir} has no ${WEB_CLIENT_INDEX_FILENAME}; run pnpm build:web first`)
+  }
+  const destination = join(appRoot, 'out', 'web')
+  const files = []
+  for (const entry of listEntries(sourceDir)) {
+    const file = entry.split(sep).join('/')
+    if (!WEB_CLIENT_SERVED_FILE.test(file) || file.endsWith('.map')) {
+      continue
+    }
+    const from = join(sourceDir, entry)
+    if (!statSync(from).isFile()) {
+      continue
+    }
+    mkdirSync(dirname(join(destination, entry)), { recursive: true })
+    copyFileSync(from, join(destination, entry))
+    files.push(file)
+  }
+  // The static handler serves only listed files, so nothing else copied here is reachable.
+  writeFileSync(join(destination, WEB_CLIENT_FILES_FILENAME), `${JSON.stringify(files)}\n`)
+  return files.length
+}
+
 function listEntries(dir, base = dir) {
   const entries = []
   for (const name of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
@@ -259,7 +291,8 @@ export async function packOrcaServerArtifact({
   templateDir,
   target,
   outDir,
-  expectedRuntime = null
+  expectedRuntime = null,
+  webClientDir = null
 }) {
   // A dark build's template must never ship as a server either.
   assertNotDarkBuild([templateDir])
@@ -306,6 +339,9 @@ export async function packOrcaServerArtifact({
     `orca ${appVersion}\norcad ${orcadVersion}\n${runtimeLine}\ntarget ${target}\n`
   )
   copyFileSync(join(root, 'LICENSE'), join(staging, 'LICENSE'))
+  if (webClientDir) {
+    stageWebClient(webClientDir, staging)
+  }
   if (!standalone) {
     await copyNodeLicense(target, join(staging, ORCAD_RUNTIMES_DIRNAME, 'NODE-LICENSE'))
   }
@@ -351,7 +387,10 @@ if (isDirectInvocation(import.meta.url, process.argv[1])) {
     templateDir: resolve(templateDir),
     target,
     outDir: resolve(argument(process.argv, '--out-dir') ?? join(root, 'out', 'orca-server')),
-    expectedRuntime
+    expectedRuntime,
+    webClientDir: argument(process.argv, '--web-client')
+      ? resolve(argument(process.argv, '--web-client'))
+      : null
   })
   process.stdout.write(`${JSON.stringify(result)}\n`)
 }
