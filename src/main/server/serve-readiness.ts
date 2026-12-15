@@ -4,7 +4,10 @@ import type {
 } from '../../shared/remote-runtime/orcad-distribution/orcad-health-types'
 import { describePtyProcessCeiling } from '../../shared/terminal/pty/native-process/pty-process-ceiling-state'
 
-export type ServePairingUnavailableReason = PairingOfferUnavailableReason | 'disabled_by_operator'
+export type ServePairingUnavailableReason =
+  | PairingOfferUnavailableReason
+  | 'disabled_by_operator'
+  | 'written_to_file'
 
 export type ServePairingReadiness =
   | {
@@ -119,6 +122,8 @@ function renderHumanReadiness(readiness: ServeReadiness): string {
       lines.push(`Mobile pairing QR:\n${readiness.pairing.qr}`)
     }
     lines.push(`Pairing URL: ${readiness.pairing.url}`)
+  } else if (readiness.pairing.reason === 'written_to_file') {
+    lines.push(readiness.pairing.guidance)
   } else {
     lines.push(`Pairing unavailable: ${readiness.pairing.reason}`)
     lines.push(`Pairing guidance: ${readiness.pairing.guidance}`)

@@ -40,6 +40,8 @@ Options:
 
 Environment:
   ORCA_USER_DATA           Data directory for this instance's profile and state.
+  ORCA_SERVE_PAIRING_FILE  Write the startup pairing to this owner-only file instead
+                           of printing it, for a proxy that signs users in.
   NODE_USE_SYSTEM_CA       Set to 0 to stop orcad from adding host OS
                            certificates to its own HTTPS calls (does not
                            remove the runtime's own trust).

@@ -1,7 +1,8 @@
 import type { OrcaRuntimeRpcServer } from '../runtime/rpc/server/runtime-rpc'
 import { resolveAdvertisedPairingEndpoint } from '../runtime/rpc/server/pairing/network/pairing-endpoint'
 import { assertServeProjectRoot, renderServePairingQr } from './serve-pairing-output'
-import type { ServeReadiness, ServeReadinessOutput } from './serve-readiness'
+import { servePairingFilePath, writeServePairingFile } from './serve-pairing-file'
+import type { ServePairingReadiness, ServeReadiness, ServeReadinessOutput } from './serve-readiness'
 
 export async function buildServePairingReadiness(
   options: {
@@ -29,20 +30,36 @@ export async function buildServePairingReadiness(
         grants: options.grantDesktopControl ? ['desktop-control'] : []
       })
 
+  const pairing: ServePairingReadiness = offer.available
+    ? {
+        available: true,
+        url: offer.pairingUrl,
+        endpoint: offer.endpoint,
+        deviceId: offer.deviceId,
+        webClientUrl: offer.webClientUrl,
+        scope: options.mobilePairing ? 'mobile' : 'runtime',
+        qr: options.mobilePairing ? await renderServePairingQr(offer.pairingUrl) : null
+      }
+    : offer
+
   return {
     boundEndpoint,
     advertisedEndpoint: advertised?.ok ? advertised.endpoint : null,
-    pairing: offer.available
-      ? {
-          available: true,
-          url: offer.pairingUrl,
-          endpoint: offer.endpoint,
-          deviceId: offer.deviceId,
-          webClientUrl: offer.webClientUrl,
-          scope: options.mobilePairing ? 'mobile' : 'runtime',
-          qr: options.mobilePairing ? await renderServePairingQr(offer.pairingUrl) : null
-        }
-      : offer
+    pairing: await divertPairingToFile(pairing)
+  }
+}
+
+/** Keeps the pairing secret out of stdout, and so out of service logs, when a file receives it. */
+async function divertPairingToFile(pairing: ServePairingReadiness): Promise<ServePairingReadiness> {
+  const path = servePairingFilePath()
+  if (!path || !pairing.available) {
+    return pairing
+  }
+  await writeServePairingFile(path, pairing)
+  return {
+    available: false,
+    reason: 'written_to_file',
+    guidance: `Pairing written to ${path}.`
   }
 }
 

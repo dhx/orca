@@ -219,6 +219,22 @@ To pin a release, replace `latest/download` with `download/v<version>`, and keep
 
 `orca-ide serve` takes the same flags as above, including `--supervise` under a service manager and `--recipe-json`. Paired desktops (and phones connected through a paired desktop) can update a Linux x64 server installed from the Node server tarball and run with `--supervise` (for example via `orca-ide serve service install`) when its data directory is writable; servers without `--supervise`, system packages (`.deb`/`.rpm`), Bun packages and arm64 tarballs still update by hand. Servers on an older build need one manual upgrade first: stop the server, replace `/opt/orca-server` with a newer release, and start it again, after which paired clients can update it. After a remote update, the server runs from a copy under its data directory rather than `/opt/orca-server`; replacing `/opt/orca-server` later with a newer tarball boots that newer release and keeps remote updates working, while an older or equal tarball is ignored (logged at startup). If a new version fails its startup check, the server goes back to the previous version on its own; if an updated server later crashes repeatedly (6 failures in 15 minutes), the supervisor stops restarting it and it stays stopped until someone logs in to that machine and starts it (for example with `orca-ide serve service install`, or `orca-ide serve --supervise --force` outside a service). For `orca-ide serve service install`, pass `--command /opt/orca-server/bin/orca-ide` or put `/opt/orca-server/bin` on `PATH`. A server-only install has no browser panes, dictation or paired web client, because those come with the desktop app. To serve the web client from a server-only install, build it with `pnpm build:web` and pack the tarball with `pack-orcad-server-artifact.mjs --web-client out/web`; `orca-ide serve` then answers the pairing's web link from that install.
 
+### Behind a reverse proxy with its own sign-in
+
+A proxy that signs users in can carry the web client under a path such as `/_orca/`:
+
+```bash
+ORCA_SERVE_PAIRING_FILE=/run/orca/pairing.json \
+  orca-ide serve --bind 127.0.0.1 --pairing-address wss://desk.example.com/_orca
+```
+
+- `--bind 127.0.0.1` keeps the server reachable only through the proxy on the same host.
+- `--pairing-address` with a full URL makes the pairing and its web link point at the proxy path.
+- `ORCA_SERVE_PAIRING_FILE` writes the pairing to that file, readable only by the server's user, instead of printing it. The file holds `webClientUrl`; after its own sign-in, the proxy redirects `/_orca/` to that URL, which pairs the browser.
+- The proxy forwards `/_orca/` with the prefix removed, WebSocket upgrades included.
+
+Everyone the proxy lets through shares that one pairing; `orca pair revoke <id> --environment local` on the server cuts them all off. A new pairing is written on the next start.
+
 ### `orca serve` as a service
 
 To keep the server running under a service manager, `orca serve` supervises itself and can install its own per-user service:
