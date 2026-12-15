@@ -1,7 +1,8 @@
 import type { OrcaRuntimeRpcServer } from '../runtime/rpc/server/runtime-rpc'
 import { resolveAdvertisedPairingEndpoint } from '../runtime/rpc/server/pairing/network/pairing-endpoint'
 import { assertServeProjectRoot, renderServePairingQr } from './serve-pairing-output'
-import { servePairingFilePath, writeServePairingFile } from './serve-pairing-file'
+import { servePairingFilePath } from '../../shared/remote-runtime/serve-supervisor/serve-pairing-file-env'
+import { removeServePairingFile, writeServePairingFile } from './serve-pairing-file'
 import type { ServePairingReadiness, ServeReadiness, ServeReadinessOutput } from './serve-readiness'
 
 export async function buildServePairingReadiness(
@@ -51,8 +52,12 @@ export async function buildServePairingReadiness(
 
 /** Keeps the pairing secret out of stdout, and so out of service logs, when a file receives it. */
 async function divertPairingToFile(pairing: ServePairingReadiness): Promise<ServePairingReadiness> {
-  const path = servePairingFilePath()
-  if (!path || !pairing.available) {
+  const path = servePairingFilePath(process.env)
+  if (!path) {
+    return pairing
+  }
+  if (!pairing.available) {
+    await removeServePairingFile(path)
     return pairing
   }
   await writeServePairingFile(path, pairing)

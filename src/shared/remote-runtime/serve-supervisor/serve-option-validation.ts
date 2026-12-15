@@ -10,6 +10,8 @@ export type ServeOptionValidationInput = {
   allowPublic?: boolean
   refusePublic?: boolean
   recipeJson: boolean
+  /** ORCA_SERVE_PAIRING_FILE is set: the pairing goes to that file, not to stdout. */
+  pairingFile?: boolean
   projectRoot: string | null | undefined
 }
 
@@ -32,6 +34,9 @@ export function getServeOptionValidationError(options: ServeOptionValidationInpu
   }
   if (options.recipeJson && options.mobilePairing) {
     return 'Recipe JSON output requires runtime pairing; remove --mobile-pairing.'
+  }
+  if (options.recipeJson && options.pairingFile) {
+    return 'Recipe JSON output prints the pairing; unset ORCA_SERVE_PAIRING_FILE.'
   }
   if (options.recipeJson && !options.projectRoot) {
     return 'Recipe JSON output requires --project-root.'

@@ -16,6 +16,7 @@ import { getServeOptionValidationError } from '../../../shared/remote-runtime/se
 import type { ClaimResult } from '../../../shared/window-ownership/window-ownership-contracts'
 import { resolveOpenNewWindowClaim } from '../../windows/open-new-window-target'
 import { resolveInvokedCliCommand } from '../../orchestration/recovery/runtime-compatibility'
+import { servePairingFilePath } from '../../../shared/remote-runtime/serve-supervisor/serve-pairing-file-env'
 
 function envRecord(): Record<string, string> {
   // Inherited ELECTRON_RUN_AS_NODE would force nested Electron children into plain Node mode.
@@ -183,6 +184,7 @@ export const CORE_HANDLERS: Record<string, CommandHandler> = {
       allowPublic,
       refusePublic,
       recipeJson,
+      pairingFile: servePairingFilePath(process.env) !== null,
       projectRoot
     })
     if (validationError) {

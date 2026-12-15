@@ -1,13 +1,27 @@
-import { chmod, open, rename, rm } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { constants } from 'node:fs'
+import { lstat, open, rename, rm } from 'node:fs/promises'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { ServePairingReadiness } from './serve-readiness'
 
-/** A reverse proxy that signs users in reads the pairing here instead of from the server's logs. */
-export const ORCA_SERVE_PAIRING_FILE_ENV = 'ORCA_SERVE_PAIRING_FILE'
-
-export function servePairingFilePath(env: NodeJS.ProcessEnv = process.env): string | null {
-  const path = env[ORCA_SERVE_PAIRING_FILE_ENV]?.trim()
-  return path ? path : null
+/**
+ * Refuses a parent another user could write to: they could swap the file between our write and the
+ * proxy's read. Windows ACLs are not modeled here.
+ */
+async function assertTrustedParent(directory: string): Promise<void> {
+  const stats = await lstat(directory)
+  if (!stats.isDirectory()) {
+    throw new Error(`Pairing file directory ${directory} is not a directory.`)
+  }
+  if (process.platform === 'win32') {
+    return
+  }
+  const uid = process.getuid?.()
+  if ((uid !== undefined && stats.uid !== uid && stats.uid !== 0) || (stats.mode & 0o022) !== 0) {
+    throw new Error(
+      `Pairing file directory ${directory} must be owned by this user and not writable by group or others.`
+    )
+  }
 }
 
 /** Writes the offer owner-only and atomically, so a reader never sees a partial or foreign-readable file. */
@@ -15,7 +29,11 @@ export async function writeServePairingFile(
   path: string,
   pairing: Extract<ServePairingReadiness, { available: true }>
 ): Promise<void> {
-  const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
+  if (!isAbsolute(path)) {
+    throw new Error('ORCA_SERVE_PAIRING_FILE must be an absolute path.')
+  }
+  const directory = dirname(path)
+  await assertTrustedParent(directory)
   const body = JSON.stringify({
     type: 'orca_pairing',
     schemaVersion: 1,
@@ -25,19 +43,31 @@ export async function writeServePairingFile(
     deviceId: pairing.deviceId,
     scope: pairing.scope
   })
-  const handle = await open(temporary, 'w', 0o600)
+  const temporary = join(directory, `.orca-pairing-${randomBytes(12).toString('hex')}.tmp`)
+  // Exclusive create never reuses or follows an existing entry at the temporary name.
+  const flags =
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0)
+  let created = false
   try {
-    // An existing temporary keeps its old mode under open(); reset it before writing secrets.
-    await chmod(temporary, 0o600)
-    await handle.writeFile(`${body}\n`)
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-  try {
+    const handle = await open(temporary, flags, 0o600)
+    created = true
+    try {
+      await handle.chmod(0o600)
+      await handle.writeFile(`${body}\n`)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
     await rename(temporary, path)
-  } catch (error) {
-    await rm(temporary, { force: true })
-    throw error
+    created = false
+  } finally {
+    if (created) {
+      await rm(temporary, { force: true })
+    }
   }
+}
+
+/** A start without a pairing must not leave the previous one for the proxy to hand out. */
+export async function removeServePairingFile(path: string): Promise<void> {
+  await rm(path, { force: true })
 }

@@ -4,6 +4,7 @@ import {
 } from '../../../shared/remote-runtime/serve-supervisor/serve-option-validation'
 import { resolveOrcadBindHost } from '../../../shared/remote-runtime/orcad-lifecycle/orcad-bind-address'
 import { isCliSwitchValueOn } from '../../../shared/cli/cli-argument-boundary'
+import { servePairingFilePath } from '../../../shared/remote-runtime/serve-supervisor/serve-pairing-file-env'
 
 export type ServeOptions = {
   json: boolean
@@ -142,7 +143,10 @@ export function getServeOptions(argv: readonly string[]): ServeOptions {
       '--serve-project-root'
     )
   }
-  const validationError = getServeOptionValidationError(options)
+  const validationError = getServeOptionValidationError({
+    ...options,
+    pairingFile: servePairingFilePath(process.env) !== null
+  })
   if (validationError) {
     throw new Error(validationError)
   }

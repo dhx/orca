@@ -225,15 +225,22 @@ A proxy that signs users in can carry the web client under a path such as `/_orc
 
 ```bash
 ORCA_SERVE_PAIRING_FILE=/run/orca/pairing.json \
-  orca-ide serve --bind 127.0.0.1 --pairing-address wss://desk.example.com/_orca
+  orca-ide serve --bind 127.0.0.1 --pairing-address wss://desk.example.com/_orca/
 ```
 
 - `--bind 127.0.0.1` keeps the server reachable only through the proxy on the same host.
-- `--pairing-address` with a full URL makes the pairing and its web link point at the proxy path.
-- `ORCA_SERVE_PAIRING_FILE` writes the pairing to that file, readable only by the server's user, instead of printing it. The file holds `webClientUrl`; after its own sign-in, the proxy redirects `/_orca/` to that URL, which pairs the browser.
-- The proxy forwards `/_orca/` with the prefix removed, WebSocket upgrades included.
+- `--pairing-address` with a full URL, ending in `/`, puts both the WebSocket (`/_orca/`) and the web client (`/_orca/web-index.html`) under the proxy path.
+- `ORCA_SERVE_PAIRING_FILE` writes the pairing to that absolute path, owner-only, instead of printing it. Its directory must belong to the server's user and must not be writable by group or others; the proxy reads the file as that same user. A start with `--no-pairing` removes the file. `--recipe-json` cannot be combined with it.
 
-Everyone the proxy lets through shares that one pairing; `orca pair revoke <id> --environment local` on the server cuts them all off. A new pairing is written on the next start.
+The proxy, after its own sign-in, handles three cases:
+
+| Request                                 | Proxy action                                                                                                           |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `GET /_orca/` without `Upgrade`         | Redirect to `webClientUrl` from the file. The pairing sits in the URL fragment, which browsers do not send to servers. |
+| `GET /_orca/` with `Upgrade: websocket` | Forward to the server, keeping the upgrade.                                                                            |
+| Anything else under `/_orca/`           | Forward to the server, with or without the prefix.                                                                     |
+
+Every start creates a new pairing and rewrites the file. Browsers that paired earlier keep working until their device is revoked with `orca pair revoke <id> --environment local`; deleting the file does not revoke anything. Everyone the proxy lets through shares a pairing, so this setup suits one user per server. Run one server per user when several people need separate access.
 
 ### `orca serve` as a service
 

@@ -5,6 +5,7 @@ import { getServeOptionValidationError } from '../../../shared/remote-runtime/se
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { WEB_CLIENT_INDEX_FILENAME } from '../../../shared/web-client/bundled-web-client-root'
+import { servePairingFilePath } from '../../../shared/remote-runtime/serve-supervisor/serve-pairing-file-env'
 
 export const ORCAD_USAGE = `orcad — the Orca runtime served without Electron.
 
@@ -120,6 +121,7 @@ export function parseArgs(argv: string[]): OrcadCommandArguments {
     allowPublic: options.allowPublic,
     refusePublic: options.refusePublic,
     recipeJson: options.recipeJson === true,
+    pairingFile: servePairingFilePath(process.env) !== null,
     projectRoot: options.projectRoot
   })
   if (validationError) {
