@@ -3,6 +3,7 @@
 // tarball `orca serve` runs from on hosts without the desktop app.
 //   node pack-orcad-server-artifact.mjs --template out/orcad-template --target linux-x64-glibc [--out-dir out/orca-server]
 //     [--web-client out/web]  also ship the browser client built by `pnpm build:web`
+//     [--browser-driver]  also ship the agent-browser driver of a template built with ORCAD_OMIT_AGENT_BROWSER=0
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -84,7 +85,12 @@ function copyVerified(source, destination, expectedSha256, executable) {
 }
 
 /** Copies exactly the slot files the desktop deploys over SSH, each checked against the manifest. */
-function stageSlot(templateDir, target, slotDir, expectedRuntime = null) {
+function stageSlot(
+  templateDir,
+  target,
+  slotDir,
+  { expectedRuntime = null, browserDriver = false }
+) {
   const manifest = JSON.parse(
     readFileSync(join(templateDir, ORCAD_TEMPLATE_MANIFEST_FILENAME), 'utf8')
   )
@@ -153,10 +159,28 @@ function stageSlot(templateDir, target, slotDir, expectedRuntime = null) {
       isOrcadExecutableArtifact(filename)
     )
   }
-  // Hashed like a desktop slot without the optional browser, which this tarball omits.
+  if (browserDriver) {
+    const { browserName, browserSha256 } = targetManifest
+    if (!browserName || !browserSha256) {
+      throw new Error(
+        `${templateDir} has no browser driver for ${target}; build it with ORCAD_OMIT_AGENT_BROWSER=0`
+      )
+    }
+    copyVerified(
+      join(templateDir, ORCAD_TEMPLATE_TARGETS_DIR, target, browserName),
+      join(slotDir, browserName),
+      browserSha256,
+      true
+    )
+    copyFileSync(
+      join(root, 'node_modules', 'agent-browser', 'LICENSE'),
+      join(slotDir, 'agent-browser-LICENSE')
+    )
+  }
+  // The server hashes its slot at startup, so the version counts a driver exactly when it ships.
   const version = computeOrcadFullVersion(slotDir, {
     target,
-    agentBrowserFilename: null,
+    agentBrowserFilename: browserDriver ? targetManifest.browserName : null,
     standalone
   })
   writeFileSync(join(slotDir, ORCAD_VERSION_FILENAME), `${version}\n`)
@@ -292,7 +316,8 @@ export async function packOrcaServerArtifact({
   target,
   outDir,
   expectedRuntime = null,
-  webClientDir = null
+  webClientDir = null,
+  browserDriver = false
 }) {
   // A dark build's template must never ship as a server either.
   assertNotDarkBuild([templateDir])
@@ -308,7 +333,7 @@ export async function packOrcaServerArtifact({
     templateDir,
     target,
     join(staging, SLOT_DIR),
-    expectedRuntime
+    { expectedRuntime, browserDriver }
   )
   const launcher = join(staging, ...LAUNCHER.split('/'))
   mkdirSync(dirname(launcher), { recursive: true })
@@ -390,7 +415,8 @@ if (isDirectInvocation(import.meta.url, process.argv[1])) {
     expectedRuntime,
     webClientDir: argument(process.argv, '--web-client')
       ? resolve(argument(process.argv, '--web-client'))
-      : null
+      : null,
+    browserDriver: process.argv.includes('--browser-driver')
   })
   process.stdout.write(`${JSON.stringify(result)}\n`)
 }
