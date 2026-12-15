@@ -129,7 +129,7 @@ export function retireSidecarPages(
 
 /** Builds redacted session tab rows from one workspace's sidecar pages. */
 export function buildSidecarSessionTabs(
-  pages: Iterable<ElectronSidecarPage>,
+  pages: Iterable<Omit<ElectronSidecarPage, 'sidecarPageId'>>,
   activePageId: string | undefined
 ): RuntimeMobileSessionBrowserTab[] {
   const rows: RuntimeMobileSessionBrowserTab[] = []

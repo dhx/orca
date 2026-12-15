@@ -20,6 +20,7 @@ import {
 } from './orcad-browser-install-park'
 import { openServeBundlePark } from '../../../shared/remote-runtime/serve-supervisor/serve-bundle-park'
 import { ORCAD_BROWSER_PARK_LABEL } from '../../../shared/remote-runtime/serve-supervisor/serve-bundle-coordination'
+import { BROWSER_SCREENCAST_LOCAL_STREAM_RUNTIME_CAPABILITY } from '../../../shared/browser/runtime/browser-runtime-capabilities'
 import { errorMessage } from '../../../shared/errors/error-message'
 import { ORCA_SERVE_APPIMAGE_ENV } from '../../../shared/remote-runtime/serve-supervisor/orcad-server-launch-env'
 
@@ -157,6 +158,9 @@ async function startProvider(
   }
   return {
     kind: launch.provider,
+    supportsEngineCapability: (capability) =>
+      capability === BROWSER_SCREENCAST_LOCAL_STREAM_RUNTIME_CAPABILITY,
+    listEngineSessionTabs: (worktreeId) => processHandle.sessionTabs(worktreeId),
     factory: (host) => processHandle.createCommands(host),
     isAvailable: () => processHandle.isAvailable(),
     stop: () => processHandle.stop()

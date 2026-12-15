@@ -4,13 +4,22 @@ import { lazyZodSchema } from '../../../../shared/schema/lazy-zod-schema'
 import type { RuntimeBrowserCommandHost } from '../../../runtime/browser/commands/browser-command-contracts'
 import { BrowserError } from '../../../browser/browser-error'
 import { normalizeBrowserNavigationUrl } from '../../../../shared/browser/navigation/browser-url'
+import type { RuntimeMobileSessionBrowserTab } from '../../../../shared/remote-runtime/session-graph/runtime-mobile-session-tab-contracts'
+import {
+  publishSidecarCreatedTab,
+  publishSidecarSwitchedTab
+} from '../electron/electron-sidecar-session-tabs'
 import type {
   AgentBrowserTab,
   ExternalChromiumBrowserSession
 } from './external-chromium-browser-session'
 import {
+  externalChromiumSessionTabs,
   externalChromiumTabInfo,
-  type ExternalChromiumPageRecord
+  updateExternalChromiumPageState,
+  updateFromDriverTab,
+  type ExternalChromiumPageRecord,
+  type ExternalChromiumPageState
 } from './external-chromium-tab-projection'
 const AgentBrowserCreatedTab = lazyZodSchema(() => z.object({ tabId: z.string().min(1) }))
 
@@ -22,15 +31,43 @@ export class ExternalChromiumTabRegistry {
 
   constructor(
     private readonly session: ExternalChromiumBrowserSession,
-    private readonly onPageDeleted?: (agentPageId: string) => void,
-    private readonly onTabSwitched?: () => void
+    private readonly onPageDeleted?: (page: ExternalChromiumPageRecord) => void,
+    private readonly onTabSwitched?: () => void,
+    private readonly onRowsChanged?: (worktreeId: string) => void
   ) {}
 
   initialize(agentPageId: string): void {
     this.initialAgentPageId = agentPageId
   }
 
+  sessionTabs(worktreeId: string): RuntimeMobileSessionBrowserTab[] {
+    return externalChromiumSessionTabs(
+      [...this.pagesByPublicId.values()].filter((page) => page.worktreeId === worktreeId),
+      this.activePageIdByWorktree.get(worktreeId)
+    )
+  }
+
+  updatePageState(page: ExternalChromiumPageRecord, state: ExternalChromiumPageState): void {
+    this.publishIf(updateExternalChromiumPageState(page, state), page)
+  }
+
+  private updateFromDriver(page: ExternalChromiumPageRecord, tab: AgentBrowserTab): void {
+    this.publishIf(updateFromDriverTab(page, tab), page)
+  }
+
+  private publishIf(
+    changed: boolean,
+    { publicPageId, worktreeId }: ExternalChromiumPageRecord
+  ): void {
+    if (changed && worktreeId && this.pagesByPublicId.has(publicPageId)) {
+      this.onRowsChanged?.(worktreeId)
+    }
+  }
+
   clear(): void {
+    for (const page of this.pagesByPublicId.values()) {
+      this.deletePage(page)
+    }
     this.pagesByPublicId.clear()
     this.pagesByAgentId.clear()
     this.activePageIdByWorktree.clear()
@@ -39,7 +76,8 @@ export class ExternalChromiumTabRegistry {
 
   async createTab(
     host: RuntimeBrowserCommandHost,
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    caller?: unknown
   ): Promise<unknown> {
     if (typeof params.profileId === 'string' && params.profileId !== 'default') {
       throw new BrowserError(
@@ -80,17 +118,11 @@ export class ExternalChromiumTabRegistry {
       this.onTabSwitched?.()
     }
     const publicPageId = requestedPageId ?? randomUUID()
-    const page = { agentPageId, publicPageId, worktreeId }
-    this.pagesByPublicId.set(publicPageId, page)
-    this.pagesByAgentId.set(agentPageId, page)
+    const page = { agentPageId, publicPageId, worktreeId, state: { url } }
+    this.trackPage(page)
     this.setActivePage(page)
-    await host.markHeadlessBrowserSessionTabActive?.(worktreeId, publicPageId, {
-      ...(typeof params.targetGroupId === 'string' ? { targetGroupId: params.targetGroupId } : {}),
-      // External creates have no paired-device caller; preserve host-wide focus behavior.
-      focusesHost: true
-    })
     if (worktreeId) {
-      host.notifyHeadlessBrowserSessionTabsChanged?.(worktreeId)
+      await publishSidecarCreatedTab(host, worktreeId, publicPageId, params, caller)
     }
     return { browserPageId: publicPageId }
   }
@@ -115,6 +147,7 @@ export class ExternalChromiumTabRegistry {
       if (tab.active) {
         this.setActivePage(page)
       }
+      this.updateFromDriver(page, tab)
       return [{ page, tab }]
     })
     return {
@@ -162,6 +195,10 @@ export class ExternalChromiumTabRegistry {
       this.onTabSwitched?.()
     }
     this.setActivePage(page)
+    if (page.worktreeId) {
+      const focus = typeof params.focus === 'boolean' ? params.focus : undefined
+      await publishSidecarSwitchedTab(host, page.worktreeId, page.publicPageId, focus)
+    }
     return { switched: pages.indexOf(page), browserPageId: page.publicPageId }
   }
 
@@ -192,9 +229,6 @@ export class ExternalChromiumTabRegistry {
     this.deletePage(page)
     // Closing a tab can change agent-browser's active tab and reset its child-frame scope.
     this.onTabSwitched?.()
-    if (page.worktreeId) {
-      host.notifyHeadlessBrowserSessionTabsChanged?.(page.worktreeId)
-    }
     return { closed: true }
   }
 
@@ -229,7 +263,17 @@ export class ExternalChromiumTabRegistry {
       this.deletePage(page)
       throw new BrowserError('browser_tab_closed', 'Browser tab is no longer available.')
     }
+    this.updateFromDriver(page, scopedTabs[index])
     return externalChromiumTabInfo(page, scopedTabs[index], index)
+  }
+
+  isTracked(agentPageId: string): boolean {
+    return this.pagesByAgentId.has(agentPageId)
+  }
+
+  trackPage(page: ExternalChromiumPageRecord): void {
+    this.pagesByPublicId.set(page.publicPageId, page)
+    this.pagesByAgentId.set(page.agentPageId, page)
   }
 
   private findActivePage(worktreeId?: string): ExternalChromiumPageRecord | undefined {
@@ -251,11 +295,11 @@ export class ExternalChromiumTabRegistry {
   private deletePage(page: ExternalChromiumPageRecord): void {
     this.pagesByPublicId.delete(page.publicPageId)
     this.pagesByAgentId.delete(page.agentPageId)
-    this.onPageDeleted?.(page.agentPageId)
     const key = page.worktreeId ?? ''
     if (this.activePageIdByWorktree.get(key) === page.publicPageId) {
       this.activePageIdByWorktree.delete(key)
     }
+    this.onPageDeleted?.(page)
   }
 
   private async resolveWorktreeId(
