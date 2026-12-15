@@ -228,8 +228,7 @@ function parseStaticPathname(rawUrl: string | undefined): string | null {
 }
 
 function mapProxyPrefixedStaticPathname(pathname: string): string {
-  // A proxy mount such as /_orca/ is a directory URL; answer it with the client page.
-  if (pathname.endsWith('/') || pathname.endsWith('/web-index.html')) {
+  if (pathname === '/web-index.html' || pathname.endsWith('/web-index.html')) {
     return '/web-index.html'
   }
   const prefixIndex = STATIC_WEB_ALLOWED_PREFIXES.reduce(
